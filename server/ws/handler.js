@@ -294,18 +294,26 @@ function markRelayed(messageIds) {
  * Synthetic follow-up sent to an agent right after one of its permission
  * denials is granted. The agent's own turn already ended when the denial
  * surfaced — headless mode has no way to retry mid-turn — so without this
- * nudge nothing happens until the user types a brand new message.
- * @type {NewUserMessage}
+ * nudge nothing happens until the user types a brand new message. Names
+ * the granted action and doesn't order a blind retry: an agent often gets
+ * around a denial later in the same turn, and the card still shows it.
+ * Reported live: a granted retry would have overwritten a test script the
+ * agent had since fixed another way.
+ * @param {string} toolName
+ * @param {string} value
+ * @returns {NewUserMessage}
  */
-const CONTINUE_AFTER_GRANT_MESSAGE = {
-  content: 'The permission you needed for that last action has just been granted. Please retry it and continue.',
-  attachments: [],
-};
+function buildGrantContinueMessage(toolName, value) {
+  return {
+    content: `Your request to use ${toolName} (${value}) has just been granted. Retry it if it's still needed, then continue. If you already did it another way or no longer need it, don't redo it — just continue.`,
+    attachments: [],
+  };
+}
 
 /**
  * Synthetic follow-up sent to an agent right after one of its permission
  * denials is explicitly denied by the user (as opposed to granted). Same
- * reasoning as CONTINUE_AFTER_GRANT_MESSAGE — the agent's turn already
+ * reasoning as buildGrantContinueMessage — the agent's turn already
  * ended, so without this nudge it's just left stuck — but unlike granting,
  * nothing is persisted here: a denial is already the agent's default
  * state, there's no "revoke" to record. Interpolates the specific
@@ -359,7 +367,7 @@ function buildContinueMessage(rawOutcomes) {
   }
   if (outcomes.length === 1) {
     const [{ toolName, value, granted }] = outcomes;
-    return granted ? CONTINUE_AFTER_GRANT_MESSAGE : buildDenyContinueMessage(toolName, value);
+    return granted ? buildGrantContinueMessage(toolName, value) : buildDenyContinueMessage(toolName, value);
   }
   const lines = outcomes.map((o) => `- ${o.granted ? 'GRANTED' : 'DECLINED'}: ${o.toolName} (${o.value})`);
   return {
@@ -367,7 +375,7 @@ function buildContinueMessage(rawOutcomes) {
       `Here's what happened with the ${outcomes.length} actions that needed your approval:`,
       ...lines,
       ``,
-      `For anything GRANTED, go ahead and retry it now. For anything DECLINED, don't retry it — continue with whatever else you can do, or ask for guidance if you're blocked; you're welcome to propose a declined action again later if it's still needed.`,
+      `For anything GRANTED, retry it if it's still needed; if you already did it another way or no longer need it, don't redo it. For anything DECLINED, don't retry it — continue with whatever else you can do, or ask for guidance if you're blocked; you're welcome to propose a declined action again later if it's still needed.`,
     ].join('\n'),
     attachments: [],
   };
