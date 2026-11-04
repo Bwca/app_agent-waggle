@@ -93,12 +93,17 @@ html, body { height: 100%; background: var(--bg0); color: var(--text); font-fami
 #chat-list { padding: 4px 8px; flex: 1; overflow-y: auto; }
 
 .chat-category { margin-bottom: 2px; }
-.chat-category > summary { display: flex; align-items: center; gap: 4px; padding: 6px 9px; border-radius: 6px; cursor: pointer; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .03em; list-style: none; }
+.chat-category + .chat-category { border-top: 1px solid var(--border); padding-top: 2px; }
+.chat-category > summary { display: flex; align-items: center; gap: 4px; padding: 6px 9px; border-radius: 6px; cursor: pointer; color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; list-style: none; }
 .chat-category > summary::-webkit-details-marker { display: none; }
+/* Disclosure arrow, so a header reads as a folder and not one more chat */
+.chat-category > summary::before { content: '▸'; flex-shrink: 0; width: 10px; color: var(--dim); font-size: 10px; transition: transform .15s; }
+.chat-category[open] > summary::before { transform: rotate(90deg); }
 .chat-category > summary:hover { background: var(--bg2); }
 .chat-category-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-category-count { color: var(--dim); font-size: 10px; }
-.chat-category-list { list-style: none; padding: 0; margin: 0; }
+.chat-category-list { list-style: none; padding: 0 0 4px; margin: 0 0 0 13px; border-left: 1px solid var(--faint); }
+.chat-category-list .chat-item { padding-left: 10px; }
 .chat-category-rename-btn, .chat-category-del-btn { background: none; border: none; color: transparent; font-size: 12px; cursor: pointer; flex-shrink: 0; line-height: 1; opacity: .7; transition: color .15s; }
 .chat-category > summary:hover .chat-category-rename-btn, .chat-category > summary:hover .chat-category-del-btn { color: var(--dim); }
 .chat-category-rename-btn:hover { color: var(--blue) !important; }
