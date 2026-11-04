@@ -76,6 +76,8 @@ npm start        # node index.js
 npm run debug    # node index.js, with APP_TRANSCRIPT_LOG and APP_LOG_LEVEL=debug both on
 ```
 
+On Linux, you can start and stop it from a desktop panel button instead: see [docs/linux-launcher.md](docs/linux-launcher.md).
+
 There's no auto-restart-on-change script — `node --watch` was dropped after it was seen missing some file edits during a debugging session (one changed backend file kept running its old code for a while, even as other edits in the same batch reloaded fine), which produced misleading results. Restart the server manually after backend changes.
 
 Other environment variables:
