@@ -15,6 +15,7 @@ import browseRouter from './routes/browse.js';
 import settingsRouter from './routes/settings.js';
 import providersRouter from './routes/providers.js';
 import quickMessagesRouter from './routes/quickMessages.js';
+import createBackupRouter from './routes/backup.js';
 import { mountMcp } from './mcp/index.js';
 import { handleConnection } from './ws/handler.js';
 import { initScheduler } from './services/scheduler.js';
@@ -81,6 +82,7 @@ app.use('/api/browse', browseRouter);
 app.use('/api/settings', settingsRouter);
 app.use('/api/providers', providersRouter);
 app.use('/api/quick-messages', quickMessagesRouter);
+app.use('/api/backup', createBackupRouter(wss));
 
 mountMcp(app, wss);
 
