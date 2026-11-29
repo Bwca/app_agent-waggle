@@ -8,3 +8,5 @@ server/store/*.sqlite3-wal
 server/store/*.sqlite3-shm
 server/store/*.sqlite3.bak-*
 server/.env
+# Backups (Settings → Backup → Export) hold every chat and agent session
+agentwaggle-backup-*.tar.gz
