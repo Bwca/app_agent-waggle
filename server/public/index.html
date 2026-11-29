@@ -291,6 +291,14 @@
         <label id="settings-default-provider-label" class="field-label" hidden><span data-i18n="settingsModal.defaultProviderLabel">Default provider</span> <span class="field-hint" data-i18n="settingsModal.defaultProviderHint">(what a new agent runs as unless you pick another)</span>
           <select id="settings-default-provider" data-testid="settings-default-provider-select"></select>
         </label>
+        <div class="field-label"><span data-i18n="settingsModal.backupLabel">Backup</span> <span class="field-hint" data-i18n="settingsModal.backupHint">(every chat and message, the agents and their sessions; importing adds what's missing and never overwrites)</span>
+          <div id="settings-backup-row">
+            <button type="button" id="settings-export" data-testid="settings-export-btn" data-i18n="settingsModal.exportBtn">Export…</button>
+            <button type="button" id="settings-import" data-testid="settings-import-btn" data-i18n="settingsModal.importBtn">Import…</button>
+            <input type="file" id="settings-import-file" data-testid="settings-import-file" accept=".gz,.tgz,application/gzip" hidden />
+          </div>
+          <span id="settings-backup-status" class="field-hint" data-testid="settings-backup-status" hidden></span>
+        </div>
         <p id="settings-error" data-testid="settings-error" class="error-text" hidden></p>
         <div id="settings-footer">
           <button type="button" id="settings-cancel" data-testid="settings-cancel" data-i18n="common.cancel">Cancel</button>

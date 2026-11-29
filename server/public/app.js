@@ -739,6 +739,10 @@ const settingsDefaultProviderLabel = $('#settings-default-provider-label');
 const settingsDefaultProviderSelect = $('#settings-default-provider');
 const settingsError    = $('#settings-error');
 const settingsSave     = $('#settings-save');
+const settingsExportBtn = $('#settings-export');
+const settingsImportBtn = $('#settings-import');
+const settingsImportFile = $('#settings-import-file');
+const settingsBackupStatus = $('#settings-backup-status');
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -1090,13 +1094,14 @@ let pendingConfirmResolve = null;
  * setModelSelectValue/getModelSelectValue). `textInput` and `modelInput` are
  * mutually exclusive; passing both is undefined behavior.
  * `okLabel` overrides the confirm button's text (defaults to the "Delete"
- * label baked into its markup, right for every other current caller).
+ * label baked into its markup, right for every other current caller), and
+ * `neutral` drops its danger color for a confirm that destroys nothing.
  * @param {string} message
  * `textInput.list` names a `<datalist>` of suggestions for the field.
  * `modelInput.provider` is the agent's provider id, which decides which
  * model aliases are offered, or for a provider with none, which models are
  * listed (in `modelInput.workingDir`, see fetchProviderModels).
- * @param {{ checkboxLabel?: string, textInput?: { value?: string, placeholder?: string, list?: string }, modelInput?: { value?: string, provider?: string, workingDir?: string }, okLabel?: string }} [opts]
+ * @param {{ checkboxLabel?: string, textInput?: { value?: string, placeholder?: string, list?: string }, modelInput?: { value?: string, provider?: string, workingDir?: string }, okLabel?: string, neutral?: boolean }} [opts]
  * @returns {Promise<{ confirmed: boolean, checked: boolean, value: string }>}
  */
 /** Bumped per confirmDialog() call, so a late model list never lands in a later dialog. */
@@ -1132,7 +1137,7 @@ function confirmDialog(message, opts = {}) {
     });
   }
   confirmOk.textContent = opts.okLabel ?? t('confirm.deleteBtn');
-  confirmOk.classList.toggle('neutral', Boolean(opts.textInput || opts.modelInput));
+  confirmOk.classList.toggle('neutral', Boolean(opts.neutral || opts.textInput || opts.modelInput));
   confirmOverlay.hidden = false;
   if (opts.textInput) {
     confirmTextInput.focus();
@@ -4592,6 +4597,7 @@ async function openSettingsModal() {
   settingsError.hidden = true;
   settingsError.textContent = '';
   settingsSave.disabled = false;
+  settingsBackupStatus.hidden = true;
   // Shown only once every field below is populated — showing it first and
   // filling fields in after the fetch resolves left a window where the
   // modal was visible but still stale, and a selection made in that window
@@ -4712,6 +4718,63 @@ async function handleSettingsFormSubmit(e) {
     settingsError.hidden = false;
   } finally {
     settingsSave.disabled = false;
+  }
+}
+
+// ─── Backup ─────────────────────────────────────────────────────────────────
+
+/**
+ * Downloads a backup. A plain link rather than a fetch, so the browser
+ * streams a large archive to disk instead of holding it in memory.
+ */
+function handleBackupExport() {
+  const link = document.createElement('a');
+  link.href = '/api/backup/export';
+  link.download = '';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  settingsBackupStatus.textContent = t('settingsModal.exportStarted');
+  settingsBackupStatus.hidden = false;
+}
+
+/**
+ * Uploads a picked backup, after a confirm, and offers a reload so the
+ * restored chats and agents show up.
+ * @returns {Promise<void>}
+ */
+async function handleBackupImportFile() {
+  const file = settingsImportFile.files?.[0];
+  settingsImportFile.value = '';
+  if (!file) return;
+  const { confirmed } = await confirmDialog(t('confirm.importBackup', { name: file.name }), { okLabel: t('confirm.importBackupBtn'), neutral: true });
+  if (!confirmed) return;
+  settingsExportBtn.disabled = true;
+  settingsImportBtn.disabled = true;
+  settingsBackupStatus.textContent = t('settingsModal.importing');
+  settingsBackupStatus.hidden = false;
+  try {
+    const res = await fetch('/api/backup/import', { method: 'POST', headers: { 'Content-Type': 'application/gzip' }, body: file });
+    const body = await res.json();
+    if (!res.ok) {
+      settingsBackupStatus.textContent = body.error ?? t('errors.backup.importFailed', { message: res.status });
+      return;
+    }
+    const summary = t('settingsModal.importDone', {
+      chats: body.tables.chats.added,
+      messages: body.tables.messages.added,
+      agents: body.tables.agents.added,
+      sessions: body.sessionsRestored,
+      lost: body.sessionsLost,
+    });
+    settingsBackupStatus.textContent = summary;
+    const { confirmed: reload } = await confirmDialog(`${summary}\n\n${t('confirm.reloadAfterImport')}`, { okLabel: t('confirm.reloadAfterImportBtn'), neutral: true });
+    if (reload) location.reload();
+  } catch (err) {
+    settingsBackupStatus.textContent = t('errors.backup.importFailed', { message: err.message });
+  } finally {
+    settingsExportBtn.disabled = false;
+    settingsImportBtn.disabled = false;
   }
 }
 
@@ -5447,6 +5510,9 @@ settingsCancel.addEventListener('click', closeSettingsModal);
 settingsOverlay.addEventListener('click', (e) => { if (e.target === settingsOverlay) closeSettingsModal(); });
 settingsForm.addEventListener('submit', handleSettingsFormSubmit);
 settingsMultiProviderCheck.addEventListener('change', handleMultiProviderToggle);
+settingsExportBtn.addEventListener('click', handleBackupExport);
+settingsImportBtn.addEventListener('click', () => settingsImportFile.click());
+settingsImportFile.addEventListener('change', handleBackupImportFile);
 
 chatHeaderCollapseBtn.addEventListener('click', () => setCollapsed('chatHeader', true));
 chatHeaderExpandBtn.addEventListener('click', () => setCollapsed('chatHeader', false));
