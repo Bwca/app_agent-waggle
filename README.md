@@ -78,6 +78,10 @@ npm run debug    # node index.js, with APP_TRANSCRIPT_LOG and APP_LOG_LEVEL=debu
 
 On Linux, you can start and stop it from a desktop panel button instead: see [docs/linux-launcher.md](docs/linux-launcher.md).
 
+### Backing up
+
+Settings → Backup → **Export…** downloads everything as one `.tar.gz`: every chat and message, the agents, your settings and each Claude agent's CLI session. **Import…** on a fresh install (same home directory and project paths) brings it all back. It only adds what's missing and never overwrites anything. Every chat is also in the archive as a plain Markdown transcript under `transcripts/`, readable with no app at all. opencode and Cursor sessions aren't carried, so those agents start fresh sessions. Your CLI logins and `server/.env` aren't part of a backup either.
+
 There's no auto-restart-on-change script — `node --watch` was dropped after it was seen missing some file edits during a debugging session (one changed backend file kept running its old code for a while, even as other edits in the same batch reloaded fine), which produced misleading results. Restart the server manually after backend changes.
 
 Other environment variables:
