@@ -6,7 +6,9 @@
  * agentProcessManager.js, which now only owns process lifecycle.
  */
 
-import { basename, dirname } from 'path';
+import { existsSync, readdirSync } from 'fs';
+import { homedir } from 'os';
+import { basename, dirname, join } from 'path';
 import { commandGrants } from './shellCommands.js';
 import { ALLOWED_BUILTIN_COMMANDS } from '../commands.js';
 
@@ -548,6 +550,35 @@ function grantFor(toolName, value) {
   return { patterns: deriveToolPatterns(toolName, value) };
 }
 
+/**
+ * Where the CLI keeps its sessions: `projects/<working dir, every
+ * non-alphanumeric character a dash>/<session id>.jsonl` under its config
+ * directory.
+ * @returns {string}
+ */
+function sessionRoot() {
+  return join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
+}
+
+/**
+ * Finds a session's file by its id, searching every project directory rather
+ * than deriving the directory name from the working directory, since the
+ * CLI's own encoding of it isn't documented.
+ * @param {string} resumeId
+ * @returns {string | null} relative to sessionRoot()
+ */
+function findSession(resumeId) {
+  if (!/^[\w-]+$/.test(resumeId)) return null;
+  const root = sessionRoot();
+  if (!existsSync(root)) return null;
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const relative = join(entry.name, `${resumeId}.jsonl`);
+    if (existsSync(join(root, relative))) return relative;
+  }
+  return null;
+}
+
 /** @type {import('./index.js').AgentProvider} */
 export const claudeProvider = {
   id: 'claude',
@@ -575,4 +606,5 @@ export const claudeProvider = {
   // is just its bare name, so comparing those would hide a second,
   // different file's request.
   overlappingPatterns: (toolName, value) => (toolName === 'Bash' ? deriveToolPatterns('Bash', value) : null),
+  sessionStore: { root: sessionRoot, find: findSession },
 };

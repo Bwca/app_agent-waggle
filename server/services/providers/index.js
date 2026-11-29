@@ -77,6 +77,17 @@ import { DEFAULT_PROVIDER_ID } from '../../public/agentProviders.js';
  * @property {(toolName: string, value: string) => string[] | null} overlappingPatterns -
  *   The patterns a denial would grant, for a tool whose grants can cover one
  *   another's (see agentRunner.js's dedupePermissionDenials), or null.
+ * @property {SessionStore} [sessionStore] - Where the CLI keeps a session on
+ *   disk, so a backup can carry it (services/backup.js). A provider without
+ *   one has only its chat history backed up, and its agents start a fresh
+ *   session after a restore.
+ */
+
+/**
+ * @typedef {Object} SessionStore
+ * @property {() => string} root - The directory the CLI keeps sessions under.
+ * @property {(resumeId: string) => string | null} find - A session's file,
+ *   relative to root, or null if it isn't there.
  */
 
 /**
