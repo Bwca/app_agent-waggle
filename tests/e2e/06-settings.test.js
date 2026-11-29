@@ -8,6 +8,9 @@ import assert from 'node:assert/strict';
 import { startServer, stopServer, resetData, TEST_PORT } from '../helpers/server.js';
 import { launchBrowser, closeBrowser, openPage, closePage, tid, createChat, createAgent, sendMessage, reloadAndWaitForConnection } from '../helpers/browser.js';
 import { agentDir, cleanupAgentDirs } from '../helpers/fixtures.js';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 describe('Settings', () => {
   /** @type {import('puppeteer').Page} */
@@ -279,6 +282,46 @@ describe('Settings', () => {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userDisplayName: 'You', defaultAutocompact: '2M' }),
+    });
+    assert.equal(res.status, 400);
+  });
+
+  test('a backup exported and wiped away comes back through Settings → Import', async () => {
+    await createChat(page, 'Decisions');
+    await sendMessage(page, 'we picked SQLite');
+    await page.waitForFunction(() => document.querySelector('[data-testid="message"]') !== null, { timeout: 5000 });
+
+    const res = await fetch(`http://localhost:${TEST_PORT}/api/backup/export`);
+    assert.equal(res.status, 200);
+    const file = join(mkdtempSync(join(tmpdir(), 'agentwaggle-e2e-backup-')), 'backup.tar.gz');
+    writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+
+    await resetData();
+    await reloadAndWaitForConnection(page);
+    await page.click(tid('settings-btn'));
+    await page.waitForFunction(() => !document.querySelector('[data-testid="settings-overlay"]')?.hidden, { timeout: 3000 });
+    const input = await page.$(tid('settings-import-file'));
+    await input.uploadFile(file);
+    await page.waitForFunction(() => !document.querySelector('[data-testid="confirm-overlay"]')?.hidden, { timeout: 3000 });
+    await page.click(tid('confirm-ok'));
+
+    await page.waitForFunction(
+      () => /Imported 1 chats, 1 messages/.test(document.querySelector('[data-testid="settings-backup-status"]')?.textContent ?? ''),
+      { timeout: 10000 }
+    );
+    await page.waitForFunction(() => document.querySelector('[data-testid="confirm-ok"]')?.textContent === 'Reload', { timeout: 3000 });
+    await Promise.all([page.waitForNavigation(), page.click(tid('confirm-ok'))]);
+    await page.waitForFunction(
+      () => [...document.querySelectorAll('[data-testid="chat-item-name"]')].some((el) => el.textContent.includes('Decisions')),
+      { timeout: 5000 }
+    );
+  });
+
+  test('POST /api/backup/import refuses a file that is not a backup', async () => {
+    const res = await fetch(`http://localhost:${TEST_PORT}/api/backup/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/gzip' },
+      body: 'not a backup',
     });
     assert.equal(res.status, 400);
   });
