@@ -1818,3 +1818,75 @@ export async function resetAll() {
   });
   txn();
 }
+
+/**
+ * Every table a backup carries, parents before children so an import can
+ * insert them in this order.
+ */
+export const BACKUP_TABLES = ['settings', 'agents', 'chats', 'chat_members', 'messages', 'scheduled_messages', 'quick_messages'];
+
+/**
+ * Every row of every backed-up table, as raw rows keyed by column name, so a
+ * backup doesn't depend on this version's typedefs. Read in one synchronous
+ * go, so it's a consistent snapshot even with agents mid-turn.
+ * @returns {Record<string, object[]>}
+ */
+export function exportTables() {
+  return Object.fromEntries(BACKUP_TABLES.map((table) => [table, db.prepare(`SELECT * FROM ${table}`).all()]));
+}
+
+/**
+ * Merges a backup's rows into this database: a row whose key already exists
+ * is left as it is, so an import never overwrites or deletes anything, and
+ * importing the same backup twice changes nothing. Only columns this
+ * version's table has are inserted, so a backup from an older version gets
+ * defaults for newer columns and one from a newer version drops what this
+ * version doesn't know. An agent row that would break a constraint (already
+ * a member of another chat) is skipped the same way.
+ * @param {Record<string, object[]>} tables
+ * @returns {Record<string, { added: number, skipped: number }>}
+ */
+export function importTables(tables) {
+  const txn = transaction(() => {
+    /** @type {Record<string, { added: number, skipped: number }>} */
+    const counts = {};
+    for (const table of BACKUP_TABLES) {
+      const rows = Array.isArray(tables[table]) ? tables[table] : [];
+      const known = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+      counts[table] = { added: 0, skipped: 0 };
+      /** @type {Map<string, import('node:sqlite').StatementSync>} */
+      const statements = new Map();
+      for (const row of rows) {
+        const columns = Object.keys(row ?? {}).filter((c) => known.has(c));
+        if (!columns.length) { counts[table].skipped += 1; continue; }
+        const key = columns.join(',');
+        if (!statements.has(key)) {
+          statements.set(key, db.prepare(`INSERT OR IGNORE INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`));
+        }
+        let changes = 0;
+        try {
+          changes = statements.get(key).run(...columns.map((c) => row[c])).changes;
+        } catch (err) {
+          // A row the schema refuses (a NOT NULL column missing from an old
+          // backup, a reference to a row that isn't there): skip just it.
+          log.warn({ table, err: err.message }, 'skipped a backup row');
+        }
+        counts[table][changes ? 'added' : 'skipped'] += 1;
+      }
+    }
+    return counts;
+  });
+  return txn();
+}
+
+/**
+ * Forgets an agent's CLI session after a restore couldn't bring it back:
+ * stamps contextResetAt, so its next turn gets a full introduction and
+ * catch-up from the chat history, as after a "/clear".
+ * @param {string} id
+ * @returns {void}
+ */
+export function forgetAgentSession(id) {
+  db.prepare('UPDATE agents SET resume_id = NULL, seen_until = NULL, context_reset_at = ? WHERE id = ?')
+    .run(new Date().toISOString(), id);
+}
