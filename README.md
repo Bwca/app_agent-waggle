@@ -82,6 +82,20 @@ On Linux, you can start and stop it from a desktop panel button instead: see [do
 
 Settings → Backup → **Export…** downloads everything as one `.tar.gz`: every chat and message, the agents, your settings and each Claude agent's CLI session. **Import…** on a fresh install (same home directory and project paths) brings it all back. It only adds what's missing and never overwrites anything. Every chat is also in the archive as a plain Markdown transcript under `transcripts/`, readable with no app at all. opencode and Cursor sessions aren't carried, so those agents start fresh sessions. Your CLI logins and `server/.env` aren't part of a backup either.
 
+To back up to a flash drive (or any folder) in one go, with your projects and Claude Code config as well, use `scripts/drive-backup.sh` while the server is running:
+
+```bash
+scripts/drive-backup.sh backup /media/$USER/DRIVE --encrypt --keep 3
+```
+
+Each run writes one `agentwaggle-<date>/` folder holding the app's own backup, a raw snapshot of the database as a fallback, `server/.env`, the agents' working directories, and your Claude Code settings, `CLAUDE.md`, commands, skills and MCP registrations (never your login). The projects leave out `node_modules`, virtualenvs, caches and every folder git ignores (build output, downloaded models; listed in the backup's `left-out.txt`), but keep ignored single files like `.env`. Add your own with `--exclude PATTERN`, or skip projects with `--no-projects`. Files are split into 3.9 GB parts so a FAT32 drive can hold them, checksummed, and with `--encrypt` encrypted with a passphrase (gpg, AES-256). `--keep N` deletes all but the newest N backups on the drive. After reinstalling, with the same username, run the copy of the script saved in the backup:
+
+```bash
+bash /media/$USER/DRIVE/agentwaggle-<date>/drive-backup.sh restore /media/$USER/DRIVE/agentwaggle-<date>
+```
+
+It checks the files, puts back projects and config without overwriting anything already there, runs `npm install`, starts the server if it isn't running and imports the backup. It's safe to rerun. Logging in to `claude` (and cursor-agent/opencode) is left to you.
+
 There's no auto-restart-on-change script — `node --watch` was dropped after it was seen missing some file edits during a debugging session (one changed backend file kept running its old code for a while, even as other edits in the same batch reloaded fine), which produced misleading results. Restart the server manually after backend changes.
 
 Other environment variables:
