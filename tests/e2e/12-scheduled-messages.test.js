@@ -67,9 +67,10 @@ describe('Scheduled messages', () => {
    * @param {import('puppeteer').Page} p
    * @param {string} content
    * @param {number} secondsFromNow
+   * @param {string} [repeat] - A Repeat option's value; left as Never if omitted.
    * @returns {Promise<void>}
    */
-  async function scheduleMessageViaUi(p, content, secondsFromNow) {
+  async function scheduleMessageViaUi(p, content, secondsFromNow, repeat) {
     if (content) {
       await p.click(tid('msg-input'));
       await p.type(tid('msg-input'), content);
@@ -80,6 +81,7 @@ describe('Scheduled messages', () => {
       { timeout: 3000 }
     );
     await setScheduleTimeInput(p, secondsFromNow);
+    if (repeat) await p.select(tid('schedule-repeat-select'), repeat);
     await p.click(tid('schedule-submit'));
     await p.waitForFunction(
       () => document.querySelector('[data-testid="schedule-overlay"]')?.hidden,
@@ -384,5 +386,70 @@ describe('Scheduled messages', () => {
     const rows = await listRes.json();
     assert.equal(rows.length, 1);
     assert.equal(rows[0].content, 'keep me');
+  });
+
+  test('a recurring message fires, then stays pending at the same time the next day', async () => {
+    await createChat(page, 'Recurring Schedule Test');
+
+    await scheduleMessageViaUi(page, 'daily ping', 3, 'daily');
+    await waitForScheduledCount(page, 1);
+    const chatsRes = await fetch(`http://localhost:${TEST_PORT}/api/chats`);
+    const [chat] = await chatsRes.json();
+    const [first] = await (await fetch(`http://localhost:${TEST_PORT}/api/chats/${chat.id}/scheduled-messages`)).json();
+    assert.equal(first.repeat, 'daily');
+
+    await waitForChatMessage(page, 'daily ping', 10_000);
+    // Still pending, not removed, once it has fired.
+    await waitForScheduledCount(page, 1);
+    const rows = await (await fetch(`http://localhost:${TEST_PORT}/api/chats/${chat.id}/scheduled-messages`)).json();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].id, first.id);
+    const next = new Date(rows[0].sendAt);
+    const expected = new Date(first.sendAt);
+    expected.setDate(expected.getDate() + 1);
+    assert.equal(next.getTime(), expected.getTime(), 'next occurrence should be the same time the following day');
+
+    await page.click(tid('scheduled-btn'));
+    const repeatLabel = await page.$eval(tid('scheduled-item-repeat'), (el) => el.textContent);
+    assert.equal(repeatLabel, `🔁 ${enCA['schedule.repeat.daily']}`);
+  });
+
+  test('editing a recurring message prefills its repeat, and Never makes it a one-off', async () => {
+    await createChat(page, 'Recurring Edit Test');
+
+    await scheduleMessageViaUi(page, 'weekly sync', 120, 'weekly');
+    await waitForScheduledCount(page, 1);
+
+    await page.click(tid('scheduled-btn'));
+    await page.click(tid('scheduled-edit-btn'));
+    await page.waitForFunction(
+      () => !document.querySelector('[data-testid="schedule-overlay"]')?.hidden,
+      { timeout: 3000 }
+    );
+    assert.equal(await page.$eval(tid('schedule-repeat-select'), (el) => el.value), 'weekly');
+    await page.select(tid('schedule-repeat-select'), '');
+    await page.click(tid('schedule-submit'));
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="schedule-overlay"]')?.hidden,
+      { timeout: 3000 }
+    );
+
+    const chatsRes = await fetch(`http://localhost:${TEST_PORT}/api/chats`);
+    const [chat] = await chatsRes.json();
+    const [row] = await (await fetch(`http://localhost:${TEST_PORT}/api/chats/${chat.id}/scheduled-messages`)).json();
+    assert.equal(row.repeat, undefined);
+  });
+
+  test('an unknown repeat is rejected by the API', async () => {
+    await createChat(page, 'Recurring Validation Test');
+    const chatsRes = await fetch(`http://localhost:${TEST_PORT}/api/chats`);
+    const [chat] = await chatsRes.json();
+    const res = await fetch(`http://localhost:${TEST_PORT}/api/chats/${chat.id}/scheduled-messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'x', sendAt: new Date(Date.now() + 60_000).toISOString(), repeat: 'hourly' }),
+    });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).error, enCA['errors.scheduledRepeatInvalid']);
   });
 });
