@@ -24,6 +24,7 @@ import { dirname, join, resolve, sep, isAbsolute, basename } from 'path';
 import { exportTables, importTables, forgetAgentSession, getAllScheduledMessages, getUserDisplayName, BACKUP_TABLES } from '../store/db.js';
 import { getProvider, hasProvider } from './providers/index.js';
 import { scheduleTimer } from './scheduler.js';
+import { isScheduleRepeat, nextOccurrence } from '../public/scheduleRepeat.js';
 import { writeTarGz, gunzipTo, indexTar, readEntry, extractEntry } from './tarball.js';
 import { APP_VERSION } from '../public/appVersion.js';
 import { logger } from '../logger.js';
@@ -167,8 +168,9 @@ export async function createBackup() {
  * @property {number} sessionsRestored - Session files put back.
  * @property {number} sessionsPresent - Already there, left as they were.
  * @property {number} sessionsLost - Restored agents starting a fresh session.
- * @property {number} overdueScheduledDropped - Scheduled messages whose
- *   time had passed, left out rather than fired all at once.
+ * @property {number} overdueScheduledDropped - One-off scheduled messages
+ *   whose time had passed, left out rather than fired all at once. A
+ *   recurring one is kept, moved on to its next occurrence.
  */
 
 /**
@@ -221,7 +223,13 @@ export async function restoreBackup(gzPath, wss) {
     }
 
     const now = Date.now();
-    const scheduled = tables.scheduled_messages;
+    const scheduled = tables.scheduled_messages.map((s) => {
+      // A recurring message isn't over once its time passes: it resumes
+      // at its next occurrence rather than firing for the ones missed.
+      const sendAtMs = new Date(s.send_at).getTime();
+      if (!isScheduleRepeat(s.repeat_every) || sendAtMs > now) return s;
+      return { ...s, send_at: new Date(nextOccurrence(sendAtMs, s.repeat_every, now)).toISOString() };
+    });
     tables.scheduled_messages = scheduled.filter((s) => new Date(s.send_at).getTime() > now);
     const overdueScheduledDropped = scheduled.length - tables.scheduled_messages.length;
 
