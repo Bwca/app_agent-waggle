@@ -9,8 +9,11 @@
 
 import {
   getAllScheduledMessages,
+  getScheduledMessage,
   deleteScheduledMessageIfExists,
+  advanceScheduledMessage,
 } from '../store/db.js';
+import { nextOccurrence } from '../public/scheduleRepeat.js';
 import { handleUserMessage, broadcast } from '../ws/handler.js';
 import { logger } from '../logger.js';
 
@@ -35,6 +38,11 @@ const timers = new Map();
  * USER_MESSAGE takes. No-ops if the row is already gone — canceled, or
  * already fired by a race with cancelScheduledMessage (see
  * deleteScheduledMessageIfExists's docs for why that's race-free).
+ * A recurring message (row.repeat) isn't deleted: it moves on to its next
+ * occurrence after both now and its current sendAt, and is re-armed for it,
+ * so firing one early via fire-now doesn't also skip its upcoming time.
+ * SCHEDULED_MESSAGE_FIRED then carries the moved row as `next`, which
+ * clients put back in their pending list instead of dropping it.
  * Exported so the fire-now REST route (routes/chats.js) can trigger the
  * exact same send path for a row that initScheduler left un-armed — see
  * initScheduler's docs below.
@@ -46,10 +54,25 @@ export async function fireScheduledMessage(id, wss) {
   const existingTimer = timers.get(id);
   if (existingTimer) clearTimeout(existingTimer);
   timers.delete(id);
-  const row = await deleteScheduledMessageIfExists(id);
+
+  /** @type {import('../store/db.js').ScheduledMessage | null} */
+  let row;
+  /** @type {import('../store/db.js').ScheduledMessage | undefined} */
+  let next;
+  if (getScheduledMessage(id)?.repeat) {
+    const advanced = advanceScheduledMessage(id, (current) => {
+      const sendAtMs = new Date(current.sendAt).getTime();
+      return new Date(nextOccurrence(sendAtMs, current.repeat, Math.max(Date.now(), sendAtMs))).toISOString();
+    });
+    row = advanced?.fired ?? null;
+    next = advanced?.next;
+    if (next) armTimer(next, wss);
+  } else {
+    row = await deleteScheduledMessageIfExists(id);
+  }
   if (!row) return;
 
-  broadcast(wss, { type: 'SCHEDULED_MESSAGE_FIRED', chatId: row.chatId, id });
+  broadcast(wss, { type: 'SCHEDULED_MESSAGE_FIRED', chatId: row.chatId, id, ...(next ? { next } : {}) });
   await handleUserMessage(
     {
       type: 'USER_MESSAGE',
