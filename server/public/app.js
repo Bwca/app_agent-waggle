@@ -9,6 +9,7 @@ import { APP_NAME } from './appName.js';
 import { APP_VERSION } from './appVersion.js';
 import { DEFAULT_PROVIDER_ID, PROVIDER_IDS, nameGeneratorFor, providerDisplayFor } from './agentProviders.js';
 import { AUTOCOMPACT_PRESETS } from './autocompact.js';
+import { SCHEDULE_REPEATS } from './scheduleRepeat.js';
 
 // ─── Types (JSDoc only) ─────────────────────────────────────────────────────
 
@@ -106,8 +107,10 @@ import { AUTOCOMPACT_PRESETS } from './autocompact.js';
  * @property {string} chatId
  * @property {string} content
  * @property {Attachment[]} attachments
- * @property {string} sendAt
+ * @property {string} sendAt - For a recurring message, its next occurrence.
  * @property {string} createdAt
+ * @property {boolean} [isAutoContinue]
+ * @property {'daily' | 'weekdays' | 'weekly'} [repeat] - Absent for a one-off.
  */
 
 /**
@@ -647,6 +650,7 @@ const scheduleForm     = $('#schedule-form');
 const scheduleContentInput = $('#schedule-content-input');
 const scheduleAttachmentChips = $('#schedule-attachment-chips');
 const scheduleTimeInput = $('#schedule-time-input');
+const scheduleRepeatSelect = $('#schedule-repeat-select');
 const scheduleError    = $('#schedule-error');
 const scheduleCancel   = $('#schedule-cancel');
 const scheduleSubmit   = $('#schedule-submit');
@@ -1298,12 +1302,18 @@ function handleServerEvent(event) {
 /**
  * A scheduled message just fired — the message itself arrives separately
  * via the normal MESSAGE_SAVED/AGENT_STREAM_* events, so this only needs to
- * drop it from the locally-tracked pending list and re-render the panel.
- * @param {{ chatId: string, id: string }} event
+ * update the locally-tracked pending list and re-render the panel: a
+ * one-off is dropped, a recurring one comes back as `next`, moved on to its
+ * next occurrence.
+ * @param {{ chatId: string, id: string, next?: ScheduledMessage }} event
  */
-function onScheduledMessageFired({ chatId, id }) {
+function onScheduledMessageFired({ chatId, id, next }) {
   if (chatId !== activeChatId) return;
   pendingScheduledMessages = pendingScheduledMessages.filter((m) => m.id !== id);
+  if (next) {
+    pendingScheduledMessages.push(next);
+    pendingScheduledMessages.sort((a, b) => a.sendAt.localeCompare(b.sendAt));
+  }
   renderScheduledPanel();
 }
 
@@ -4025,7 +4035,9 @@ function renderScheduledPanel() {
     li.innerHTML = `
       <div class="scheduled-item-content">
         <span class="scheduled-item-preview" data-testid="scheduled-item-preview">${escHtml(scheduled.content || t('attachments.defaultPastedTextLabel'))}</span>
-        <span class="scheduled-item-time" data-testid="scheduled-item-time">${fmtScheduledTime(scheduled.sendAt)}</span>
+        <span class="scheduled-item-time" data-testid="scheduled-item-time">${scheduled.repeat
+          ? `<span class="scheduled-item-repeat" data-testid="scheduled-item-repeat">🔁 ${t(`schedule.repeat.${scheduled.repeat}`)}</span> · ${t('schedule.nextAt', { time: fmtScheduledTime(scheduled.sendAt) })}`
+          : fmtScheduledTime(scheduled.sendAt)}</span>
       </div>
       <button class="scheduled-edit-btn" data-testid="scheduled-edit-btn" title="${t('schedule.editTitle')}">✎</button>
       <button class="scheduled-cancel-btn" data-testid="scheduled-cancel-btn" title="${t('schedule.cancelTitle')}">✕</button>`;
@@ -4246,6 +4258,22 @@ function renderScheduleAttachmentChips() {
  * distinct fields (title/submit label, content, attachments, time) are
  * already set.
  */
+/**
+ * Fills the schedule modal's Repeat dropdown, "Never" first, in the current
+ * locale, with `selected` picked.
+ * @param {string | undefined} selected - A repeat, or undefined for none.
+ */
+function renderScheduleRepeatOptions(selected) {
+  scheduleRepeatSelect.innerHTML = '';
+  for (const value of ['', ...SCHEDULE_REPEATS]) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = t(value ? `schedule.repeat.${value}` : 'schedule.repeat.never');
+    scheduleRepeatSelect.appendChild(option);
+  }
+  scheduleRepeatSelect.value = selected ?? '';
+}
+
 function showScheduleModal() {
   scheduleError.hidden = true;
   scheduleError.textContent = '';
@@ -4277,6 +4305,7 @@ function openScheduleModal() {
   scheduleContentInput.value = msgInput.value;
   scheduleModalAttachments = [...pendingAttachments];
   scheduleTimeInput.value = '';
+  renderScheduleRepeatOptions(undefined);
   showScheduleModal();
 }
 
@@ -4295,6 +4324,7 @@ function openScheduleModalForEdit(scheduled) {
   scheduleContentInput.value = scheduled.content;
   scheduleModalAttachments = [...scheduled.attachments];
   scheduleTimeInput.value = toDatetimeLocalValue(scheduled.sendAt);
+  renderScheduleRepeatOptions(scheduled.repeat);
   showScheduleModal();
 }
 
@@ -4337,7 +4367,12 @@ async function handleScheduleFormSubmit(e) {
     const res = await fetch(url, {
       method: isEdit ? 'PATCH' : 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, attachments: scheduleModalAttachments, sendAt: new Date(sendAtMs).toISOString() }),
+      body: JSON.stringify({
+        content,
+        attachments: scheduleModalAttachments,
+        sendAt: new Date(sendAtMs).toISOString(),
+        repeat: scheduleRepeatSelect.value || null,
+      }),
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
