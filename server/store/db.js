@@ -265,6 +265,10 @@ function transaction(fn) {
  *   error, as opposed to one a user scheduled by hand via the 🕐 panel.
  *   initScheduler (services/scheduler.js) uses this to leave an overdue one
  *   un-armed at startup instead of firing it late.
+ * @property {'daily' | 'weekdays' | 'weekly'} [repeat] - Set for a recurring
+ *   message (see public/scheduleRepeat.js). Its row isn't deleted when it
+ *   fires: sendAt moves on to the next occurrence instead
+ *   (advanceScheduledMessage). Absent for a one-off.
  */
 
 /**
@@ -347,6 +351,7 @@ CREATE TABLE IF NOT EXISTS scheduled_messages (
   attachments TEXT NOT NULL DEFAULT '[]',
   send_at TEXT NOT NULL,
   is_auto_continue INTEGER NOT NULL DEFAULT 0,
+  repeat_every TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_scheduled_messages_send_at ON scheduled_messages(send_at);
@@ -709,6 +714,19 @@ function migrateScheduledMessagesAutoContinue() {
 }
 
 /**
+ * Adds the `repeat_every` column to `scheduled_messages` if it's missing,
+ * same reasoning as migrateAgentsAllowedToolPatterns above. NULL is a
+ * one-off message, so every existing row keeps its old meaning.
+ * @returns {void}
+ */
+function migrateScheduledMessagesRepeat() {
+  const hasColumn = db.prepare("PRAGMA table_info(scheduled_messages)").all()
+    .some((col) => col.name === 'repeat_every');
+  if (hasColumn) return;
+  db.exec('ALTER TABLE scheduled_messages ADD COLUMN repeat_every TEXT');
+}
+
+/**
  * Maps a raw `agents` row to the public Agent shape.
  * @param {Record<string, unknown>} row
  * @returns {Agent}
@@ -799,6 +817,7 @@ function rowToScheduledMessage(row) {
     createdAt: row.created_at,
   };
   if (row.is_auto_continue) msg.isAutoContinue = true;
+  if (row.repeat_every) msg.repeat = row.repeat_every;
   return msg;
 }
 
@@ -902,6 +921,7 @@ export async function loadDb() {
   migrateChatsAutoContinue();
   migrateChatsCategory();
   migrateScheduledMessagesAutoContinue();
+  migrateScheduledMessagesRepeat();
 
   if (!isMemory && isNewDatabase && existsSync(JSON_DATA_FILE)) {
     importLegacyJson();
@@ -1705,32 +1725,54 @@ export function getAllScheduledMessages() {
 export async function createScheduledMessage(data) {
   const createdAt = new Date().toISOString();
   db.prepare(`
-    INSERT INTO scheduled_messages (id, chat_id, content, attachments, send_at, is_auto_continue, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(data.id, data.chatId, data.content, JSON.stringify(data.attachments ?? []), data.sendAt, data.isAutoContinue ? 1 : 0, createdAt);
+    INSERT INTO scheduled_messages (id, chat_id, content, attachments, send_at, is_auto_continue, repeat_every, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(data.id, data.chatId, data.content, JSON.stringify(data.attachments ?? []), data.sendAt, data.isAutoContinue ? 1 : 0, data.repeat ?? null, createdAt);
   return rowToScheduledMessage(
     db.prepare('SELECT * FROM scheduled_messages WHERE id = ?').get(data.id)
   );
 }
 
 /**
- * Updates a pending scheduled message's content, attachments, and send
- * time in place — used to reschedule/modify one before it fires. Returns
+ * Updates a pending scheduled message's content, attachments, send time and
+ * repeat in place — used to reschedule/modify one before it fires. Returns
  * the updated row, or null if it no longer exists (already fired or
  * canceled out from under the request).
  * @param {string} id
- * @param {{ content: string, attachments: Attachment[], sendAt: string }} data
+ * @param {{ content: string, attachments: Attachment[], sendAt: string, repeat?: ScheduledMessage['repeat'] | null }} data
  * @returns {Promise<ScheduledMessage | null>}
  */
 export async function updateScheduledMessage(id, data) {
   const existing = db.prepare('SELECT id FROM scheduled_messages WHERE id = ?').get(id);
   if (!existing) return null;
   db.prepare(`
-    UPDATE scheduled_messages SET content = ?, attachments = ?, send_at = ? WHERE id = ?
-  `).run(data.content, JSON.stringify(data.attachments ?? []), data.sendAt, id);
+    UPDATE scheduled_messages SET content = ?, attachments = ?, send_at = ?, repeat_every = ? WHERE id = ?
+  `).run(data.content, JSON.stringify(data.attachments ?? []), data.sendAt, data.repeat ?? null, id);
   return rowToScheduledMessage(
     db.prepare('SELECT * FROM scheduled_messages WHERE id = ?').get(id)
   );
+}
+
+/**
+ * Moves a recurring scheduled message on to its next occurrence as it
+ * fires, the recurring counterpart of deleteScheduledMessageIfExists: it
+ * returns the row as it was before moving (the occurrence firing now), or
+ * null if it was already canceled. Race-free for the same reason that
+ * function is: no `await` between the SELECT and the UPDATE.
+ * @param {string} id
+ * @param {(row: ScheduledMessage) => string} nextSendAt - The next
+ *   occurrence's ISO time, from the row as it stands.
+ * @returns {{ fired: ScheduledMessage, next: ScheduledMessage } | null}
+ */
+export function advanceScheduledMessage(id, nextSendAt) {
+  const row = db.prepare('SELECT * FROM scheduled_messages WHERE id = ?').get(id);
+  if (!row) return null;
+  const fired = rowToScheduledMessage(row);
+  db.prepare('UPDATE scheduled_messages SET send_at = ? WHERE id = ?').run(nextSendAt(fired), id);
+  return {
+    fired,
+    next: rowToScheduledMessage(db.prepare('SELECT * FROM scheduled_messages WHERE id = ?').get(id)),
+  };
 }
 
 /**
