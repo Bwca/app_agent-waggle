@@ -30,6 +30,7 @@ import {
   updateScheduledMessage,
 } from '../store/db.js';
 import { scheduleTimer, cancelScheduledMessage, fireScheduledMessage } from '../services/scheduler.js';
+import { isScheduleRepeat, alignToRepeat } from '../public/scheduleRepeat.js';
 import { spawnForAgent, killAgent } from '../services/agentProcessManager.js';
 import { postAgentRemovedNote, postAgentAddedNote } from '../ws/handler.js';
 import { t } from '../i18n/t.js';
@@ -340,8 +341,36 @@ export default function createChatsRouter(wss) {
   });
 
   /**
+   * Validates a scheduled message's body for both POST and PATCH below.
+   * `repeat` is optional: absent or null is a one-off. A "weekdays" message
+   * picked for a weekend starts on the following Monday instead.
+   * @param {Record<string, unknown>} body
+   * @returns {{ error: string } | { content: string, attachments: import('../store/db.js').Attachment[], sendAt: string, repeat: import('../store/db.js').ScheduledMessage['repeat'] | null }}
+   */
+  function parseScheduledBody(body) {
+    const { content = '', attachments = [], sendAt, repeat = null } = body;
+    if (!content.trim() && attachments.length === 0) {
+      return { error: t('errors.scheduledContentRequired') };
+    }
+    const sendAtMs = Date.parse(sendAt);
+    if (Number.isNaN(sendAtMs) || sendAtMs <= Date.now()) {
+      return { error: t('errors.scheduledSendAtPast') };
+    }
+    if (repeat !== null && !isScheduleRepeat(repeat)) {
+      return { error: t('errors.scheduledRepeatInvalid') };
+    }
+    return {
+      content,
+      attachments,
+      sendAt: new Date(alignToRepeat(sendAtMs, repeat)).toISOString(),
+      repeat,
+    };
+  }
+
+  /**
    * GET /api/chats/:id/scheduled-messages
-   * Returns a chat's pending scheduled messages, soonest first.
+   * Returns a chat's pending scheduled messages, soonest first. A recurring
+   * one is listed once, at its next occurrence.
    */
   router.get('/:id/scheduled-messages', (req, res) => {
     const chat = getChat(req.params.id);
@@ -358,26 +387,20 @@ export default function createChatsRouter(wss) {
    * @param {string} [req.body.content]
    * @param {import('../store/db.js').Attachment[]} [req.body.attachments]
    * @param {string} req.body.sendAt - ISO 8601 timestamp, must be in the future
+   * @param {'daily' | 'weekdays' | 'weekly' | null} [req.body.repeat] - Makes
+   *   it recurring, with sendAt as its first occurrence.
    */
   router.post('/:id/scheduled-messages', async (req, res) => {
     const chat = getChat(req.params.id);
     if (!chat) return res.status(404).json({ error: t('errors.chatNotFound') });
 
-    const { content = '', attachments = [], sendAt } = req.body;
-    if (!content.trim() && attachments.length === 0) {
-      return res.status(400).json({ error: t('errors.scheduledContentRequired') });
-    }
-    const sendAtMs = Date.parse(sendAt);
-    if (Number.isNaN(sendAtMs) || sendAtMs <= Date.now()) {
-      return res.status(400).json({ error: t('errors.scheduledSendAtPast') });
-    }
+    const parsed = parseScheduledBody(req.body);
+    if ('error' in parsed) return res.status(400).json(parsed);
 
     const row = await createScheduledMessage({
       id: uuidv4(),
       chatId: req.params.id,
-      content,
-      attachments,
-      sendAt: new Date(sendAtMs).toISOString(),
+      ...parsed,
     });
     scheduleTimer(row, wss);
     res.status(201).json(row);
@@ -393,6 +416,8 @@ export default function createChatsRouter(wss) {
    * @param {string} [req.body.content]
    * @param {import('../store/db.js').Attachment[]} [req.body.attachments]
    * @param {string} req.body.sendAt - ISO 8601 timestamp, must be in the future
+   * @param {'daily' | 'weekdays' | 'weekly' | null} [req.body.repeat] - Left
+   *   out or null makes it a one-off, whatever it was before.
    */
   router.patch('/:id/scheduled-messages/:scheduledId', async (req, res) => {
     const existing = getScheduledMessage(req.params.scheduledId);
@@ -400,20 +425,10 @@ export default function createChatsRouter(wss) {
       return res.status(404).json({ error: t('errors.scheduleNotFound') });
     }
 
-    const { content = '', attachments = [], sendAt } = req.body;
-    if (!content.trim() && attachments.length === 0) {
-      return res.status(400).json({ error: t('errors.scheduledContentRequired') });
-    }
-    const sendAtMs = Date.parse(sendAt);
-    if (Number.isNaN(sendAtMs) || sendAtMs <= Date.now()) {
-      return res.status(400).json({ error: t('errors.scheduledSendAtPast') });
-    }
+    const parsed = parseScheduledBody(req.body);
+    if ('error' in parsed) return res.status(400).json(parsed);
 
-    const row = await updateScheduledMessage(req.params.scheduledId, {
-      content,
-      attachments,
-      sendAt: new Date(sendAtMs).toISOString(),
-    });
+    const row = await updateScheduledMessage(req.params.scheduledId, parsed);
     if (!row) return res.status(404).json({ error: t('errors.scheduleNotFound') });
     scheduleTimer(row, wss);
     res.json(row);

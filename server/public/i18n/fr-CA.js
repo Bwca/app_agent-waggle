@@ -286,6 +286,7 @@ export default {
   'errors.scheduledContentRequired': 'Un message programmé doit contenir du texte ou une pièce jointe',
   'errors.scheduledSendAtPast': 'sendAt doit être une heure valide dans le futur',
   'errors.scheduleNotFound': 'Message programmé introuvable',
+  'errors.scheduledRepeatInvalid': 'repeat doit valoir daily, weekdays ou weekly, ou être omis',
   'errors.quickMessageTextRequired': 'le texte est requis',
   'errors.quickMessageNotFound': 'Message rapide introuvable',
   'errors.displayNameRequired': "le nom d'affichage est requis",

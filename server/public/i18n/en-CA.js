@@ -286,6 +286,7 @@ export default {
   'errors.scheduledContentRequired': 'A scheduled message needs some content or an attachment',
   'errors.scheduledSendAtPast': 'sendAt must be a valid time in the future',
   'errors.scheduleNotFound': 'Scheduled message not found',
+  'errors.scheduledRepeatInvalid': 'repeat must be one of daily, weekdays or weekly, or left out',
   'errors.quickMessageTextRequired': 'text is required',
   'errors.quickMessageNotFound': 'Quick message not found',
   'errors.displayNameRequired': 'userDisplayName is required',
