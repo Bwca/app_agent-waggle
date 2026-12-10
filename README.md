@@ -21,7 +21,7 @@ The name is agent + waggle: bees tell each other where to go with a waggle dance
 - Use `@AgentName /command` (or just `/command` in a chat with only one agent) to invoke one of that agent's real Claude Code skills — typing `/` shows an autocomplete of that agent's available commands, with descriptions. `/compact` also works this way even though it isn't a project skill, letting you trigger the CLI's real context compaction on demand instead of waiting for it to fire automatically
 - Interrupt an agent mid-response with the **Stop** button
 - Attach images or large pasted text blocks to a message
-- Schedule a message for later via the 🕐 button next to Send — pending ones show as a badge count you can open, review, and cancel before they fire
+- Schedule a message for later via the 🕐 button next to Send, once or repeating every day, every weekday or every week (e.g. a 7 AM standup nudge) — pending ones show as a badge count you can open, review, edit, and cancel before they fire
 - Save frequently-sent snippets via the ⚡ **Quick messages** button next to Send — pick one from the list to insert it at the cursor instead of retyping it; never auto-sent, so there's always a chance to review or tweak it first
 - Agents keep one continuous native Claude session for as long as they're in a chat (auto-chained via `--resume` after their first reply) — copy the `claude --resume <id>` command from the agent panel to continue that session in a terminal
 - When an agent's tool call is denied — a path outside its working directory, a Bash command, etc. — a card appears with **Grant** and **Deny** buttons; either one lets the agent continue right away, no need to send a follow-up message
