@@ -25,7 +25,7 @@ Commit early and often — don't let work pile up into one large, hard-to-review
 - Prefer several narrow commits over one broad one, even within a single task (e.g. a new route, its wiring into the router, and its test can each be their own commit).
 - Write commit messages that say *why*, not just what, when the reason isn't obvious from the diff itself.
 - This repo's own history (`git log`) was built this way — one concern per commit, in dependency order — and later work should keep following that pattern rather than reverting to large batched commits.
-- Only commit when the user asks (see the global git safety rules) — this section governs *how* to shape commits once asked, not a standing permission to commit unprompted.
+- This is a standing permission: commit as you go, without waiting to be asked, as each meaningful chunk is done and its tests pass. Don't push unless asked.
 
 ## Commands
 
@@ -39,7 +39,7 @@ No `--watch`/auto-restart script — reported live: `node --watch` missed reload
 
 Unit tests (plain `node:test`, pure functions, no server/CLI needed):
 ```bash
-node --test tests/unit/                       # all unit tests
+node --test 'tests/unit/*.test.js'           # all unit tests (Node 24 no longer takes a bare directory)
 node --test tests/unit/parse-responders.test.js  # a single file
 ```
 
