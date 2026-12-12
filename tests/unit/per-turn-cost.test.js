@@ -8,7 +8,10 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { withPerTurnCost } from '../../server/services/providers/claude.js';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { claudeProvider, sessionCostSoFar, withPerTurnCost } from '../../server/services/providers/claude.js';
 
 describe('withPerTurnCost', () => {
   test('converts the running total into each turn\'s own cost', () => {
@@ -30,5 +33,56 @@ describe('withPerTurnCost', () => {
     const uncosted = { type: 'result', result: 'x' };
     assert.equal(withPerTurnCost(proc, uncosted), uncosted);
     assert.equal(proc.costSoFar, 5);
+  });
+
+  test('a total below the baseline means the CLI counted from 0, so it is all this turn\'s', () => {
+    const proc = { costSoFar: 72 };
+    assert.equal(withPerTurnCost(proc, { type: 'result', total_cost_usd: 0.5 }).total_cost_usd, 0.5);
+    assert.equal(proc.costSoFar, 0.5);
+  });
+});
+
+describe('resumed sessions', () => {
+  const ID = '1e6deab2-e6f1-4324-9b0f-2b7729c49cc0';
+  let configDir;
+  const writeSession = (lines) => {
+    configDir = mkdtempSync(join(tmpdir(), 'cost-state-'));
+    mkdirSync(join(configDir, 'projects', '-work'), { recursive: true });
+    writeFileSync(join(configDir, 'projects', '-work', `${ID}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    process.env.CLAUDE_CONFIG_DIR = configDir;
+  };
+  const cleanup = () => {
+    delete process.env.CLAUDE_CONFIG_DIR;
+    rmSync(configDir, { recursive: true, force: true });
+  };
+  const costState = (total) => ({ type: 'cost-state', sessionId: ID, totalCostUSD: total, modelUsage: {} });
+  const filler = (n) => ({ type: 'user', message: { content: `ünïcode ${'x'.repeat(n)}` } });
+
+  test('reads the last cost-state of the session, across chunk boundaries', () => {
+    writeSession([costState(1.5), filler(300), costState(72.0004), filler(500), { type: 'last-prompt' }]);
+    try {
+      assert.equal(sessionCostSoFar(ID), 72.0004);
+      assert.equal(sessionCostSoFar(ID, { chunkSize: 7 }), 72.0004);
+    } finally { cleanup(); }
+  });
+
+  test('a session with no cost-state, or no session at all, starts from 0', () => {
+    writeSession([filler(10)]);
+    try {
+      assert.equal(sessionCostSoFar(ID), 0);
+      assert.equal(sessionCostSoFar('00000000-0000-0000-0000-000000000000'), 0);
+    } finally { cleanup(); }
+  });
+
+  test('a resumed process\'s first turn costs only what it added to the restored total', () => {
+    // The real numbers: a $0.0041413 turn, then a resumed process reporting $0.00586296.
+    writeSession([costState(0.0041413)]);
+    try {
+      const state = claudeProvider.createProcessState({ id: 'a', workingDir: '/work', resumeId: ID }, { write: () => {} });
+      const cost = withPerTurnCost(state, { type: 'result', total_cost_usd: 0.0058629599999999995 }).total_cost_usd;
+      assert.equal(Number(cost.toFixed(8)), 0.00172166);
+      const fresh = claudeProvider.createProcessState({ id: 'b', workingDir: '/work' }, { write: () => {} });
+      assert.equal(fresh.costSoFar, 0);
+    } finally { cleanup(); }
   });
 });

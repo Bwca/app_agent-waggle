@@ -6,7 +6,7 @@
  * agentProcessManager.js, which now only owns process lifecycle.
  */
 
-import { existsSync, readdirSync } from 'fs';
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'fs';
 import { homedir } from 'os';
 import { basename, dirname, join } from 'path';
 import { commandGrants } from './shellCommands.js';
@@ -72,9 +72,64 @@ const COMPACTED_STATUS = '🗜️ Context compacted, continuing…';
  */
 export function withPerTurnCost(state, event) {
   if (event.type !== 'result' || typeof event.total_cost_usd !== 'number') return event;
-  const turnCost = Math.max(0, event.total_cost_usd - state.costSoFar);
-  state.costSoFar = Math.max(state.costSoFar, event.total_cost_usd);
+  // A total below the baseline means the CLI started counting from 0 rather
+  // than from the session's restored cost (a session file whose cost wasn't
+  // where sessionCostSoFar looked), so the whole total is this turn's.
+  const turnCost = event.total_cost_usd < state.costSoFar ? event.total_cost_usd : event.total_cost_usd - state.costSoFar;
+  state.costSoFar = event.total_cost_usd;
   return { ...event, total_cost_usd: turnCost };
+}
+
+/** How far from the end of a session file sessionCostSoFar looks. */
+const COST_STATE_SCAN_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The cost a resumed process starts its running total from. Confirmed
+ * against CLI 2.1.345: `--resume` restores the session's cost so far from
+ * the last `{"type":"cost-state","totalCostUSD":…}` line of its session
+ * file, so the first `result` of a resumed process includes every earlier
+ * process's spending too (a one-word turn after a $0.0041 one reported
+ * $0.0059). Counting from 0 instead made that first turn record the whole
+ * session's cost again. Reported live: four agents restarted at once
+ * recorded $73, $92, $250 and $106 for turns of a few hundred thousand
+ * tokens. The line is written every turn, so it is read from the end of
+ * the file (up to 178 MB seen live) backwards.
+ * @param {string} resumeId
+ * @param {{ chunkSize?: number }} [options] - chunkSize only for tests.
+ * @returns {number} 0 if the session or its cost isn't found.
+ */
+export function sessionCostSoFar(resumeId, { chunkSize = 256 * 1024 } = {}) {
+  const relative = findSession(resumeId);
+  if (!relative) return 0;
+  let fd;
+  try {
+    const file = join(sessionRoot(), relative);
+    const size = statSync(file).size;
+    fd = openSync(file, 'r');
+    const stop = Math.max(0, size - COST_STATE_SCAN_BYTES);
+    let end = size;
+    let tail = ''; // the start of the line that crosses into the next chunk
+    while (end > stop) {
+      const start = Math.max(stop, end - chunkSize);
+      const buffer = Buffer.alloc(end - start);
+      readSync(fd, buffer, 0, buffer.length, start);
+      const lines = (buffer.toString('latin1') + tail).split('\n');
+      tail = start > stop ? lines.shift() : '';
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].includes('"cost-state"')) continue;
+        try {
+          const entry = JSON.parse(Buffer.from(lines[i], 'latin1').toString('utf-8'));
+          if (entry.type === 'cost-state' && typeof entry.totalCostUSD === 'number') return entry.totalCostUSD;
+        } catch { /* a partial or unrelated line */ }
+      }
+      end = start;
+    }
+    return 0;
+  } catch {
+    return 0;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 /**
@@ -594,7 +649,7 @@ export const claudeProvider = {
   versionCommand: () => ({ command: CLAUDE_BIN, args: ['--version'], source: process.env.CLAUDE_BIN ? 'env' : 'path' }),
   startTurn: (state, content) => state.write(encodeTurn(content)),
   parseLine,
-  createProcessState: (_agent, { write }) => ({ write, costSoFar: 0 }),
+  createProcessState: (agent, { write }) => ({ write, costSoFar: agent.resumeId ? sessionCostSoFar(agent.resumeId) : 0 }),
   normalizeEvent: withPerTurnCost,
   inspectEvent,
   createTurnAccumulator,
