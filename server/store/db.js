@@ -172,6 +172,12 @@ function transaction(fn) {
  *   agent's own last chat message to know a resumed session can no longer
  *   be trusted to remember turns from before this point, the same way they
  *   already treat an agent with no resumeId at all as having zero memory.
+ * @property {string} [compactedAt] - ISO 8601 instant this agent's context
+ *   was last compacted (auto or "/compact"), stamped when the compaction's
+ *   note is posted. A compaction keeps the same session but replaces its
+ *   history with the CLI's own summary, which can leave out the [System]
+ *   preamble's @mention rules. buildPromptBlocks (ws/handler.js) re-sends the
+ *   preamble when this is newer than the agent's own last chat message.
  * @property {string} [seenUntil] - ISO 8601 instant the prompt of this
  *   agent's last completed turn in its chat was built: everything posted
  *   before it has reached the agent. ws/handler.js's catchUpMessagesFor
@@ -304,6 +310,7 @@ CREATE TABLE IF NOT EXISTS agents (
   last_context_tokens INTEGER,
   session_limit_reset_at TEXT,
   context_reset_at TEXT,
+  compacted_at TEXT,
   seen_until TEXT,
   created_at TEXT NOT NULL
 );
@@ -569,6 +576,18 @@ function migrateAgentsContextResetAt() {
 }
 
 /**
+ * Adds the `compacted_at` column to `agents` if it's missing, same
+ * reasoning as migrateAgentsUsageStats above.
+ * @returns {void}
+ */
+function migrateAgentsCompactedAt() {
+  const columns = db.prepare("PRAGMA table_info(agents)").all().map((col) => col.name);
+  if (!columns.includes('compacted_at')) {
+    db.exec('ALTER TABLE agents ADD COLUMN compacted_at TEXT');
+  }
+}
+
+/**
  * Adds the `seen_until` column to `agents` if it's missing, same reasoning
  * as migrateAgentsUsageStats above.
  * @returns {void}
@@ -757,6 +776,7 @@ function rowToAgent(row) {
   if (row.last_context_tokens != null) agent.lastContextTokens = row.last_context_tokens;
   if (row.session_limit_reset_at) agent.sessionLimitResetAt = row.session_limit_reset_at;
   if (row.context_reset_at) agent.contextResetAt = row.context_reset_at;
+  if (row.compacted_at) agent.compactedAt = row.compacted_at;
   if (row.seen_until) agent.seenUntil = row.seen_until;
   return agent;
 }
@@ -914,6 +934,7 @@ export async function loadDb() {
   migrateAgentsLastTurnCost();
   migrateAgentsSessionLimitReset();
   migrateAgentsContextResetAt();
+  migrateAgentsCompactedAt();
   migrateAgentsSeenUntil();
   migrateChatMembersUniqueAgent();
   migrateChatsRosterChangedAt();
@@ -1047,6 +1068,16 @@ export async function recordContextClear(id, resumeId) {
     'UPDATE agents SET resume_id = ?, context_reset_at = ? WHERE id = ?'
   ).run(resumeId, contextResetAt, id);
   return result.changes > 0 ? getAgent(id) : null;
+}
+
+/**
+ * Stamps Agent.compactedAt to now: this agent's context was just compacted,
+ * so its next turn re-sends the [System] preamble (see buildPromptBlocks).
+ * @param {string} id
+ * @returns {void}
+ */
+export function recordContextCompaction(id) {
+  db.prepare('UPDATE agents SET compacted_at = ? WHERE id = ?').run(new Date().toISOString(), id);
 }
 
 /**
