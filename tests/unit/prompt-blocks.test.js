@@ -220,6 +220,34 @@ describe('buildPromptBlocks', () => {
     assert.equal(blocks[0].text, 'hello there');
   });
 
+  test('an agent compacted since its last turn gets the [System] preamble again, and no separate roster note', () => {
+    // Reported live: after an auto-compaction, the CLI's summary dropped the
+    // @mention rules, so the agent tried Claude Code's own SendMessage tool
+    // and wrote its hand-off without an @mention. The compaction here
+    // happened mid-turn, so its stamp is just after that turn's reply.
+    const agent = { id: 'claudia', name: 'Claudia', workingDir: '/tmp/claudia', resumeId: 'sess-1', compactedAt: '2026-12-16T10:33:00.196Z' };
+    const priorMessages = [
+      { id: 'm0', agentId: 'claudia', authorName: 'Claudia', content: 'QA passes', attachments: [], createdAt: '2026-12-16T10:33:00.194Z' },
+      { id: 'm1', agentId: 'claudia', authorName: 'Claudia', content: "🗜️ Claudia's context was compacted (auto)", attachments: [], isSystemNote: true, createdAt: '2026-12-16T10:33:00.196Z' },
+      { id: 'm2', role: 'user', authorName: 'You', content: 'did we get stuck?', attachments: [], createdAt: '2026-12-16T17:31:21.808Z' },
+    ];
+    const blocks = buildPromptBlocks(agent, chat, members, newMessage, priorMessages);
+    const firstBlockText = blocks[0].text;
+    assert.match(firstBlockText, /\[System\]/);
+    assert.doesNotMatch(firstBlockText, /\[Current chat roster\]/, 'the preamble already carries the roster');
+    assert.match(firstBlockText, /did we get stuck\?/, 'catch-up still goes out');
+  });
+
+  test('an agent that has spoken again since its compaction skips the preamble', () => {
+    const agent = { id: 'claudia', name: 'Claudia', workingDir: '/tmp/claudia', resumeId: 'sess-1', compactedAt: '2026-12-16T10:33:00.196Z' };
+    const priorMessages = [
+      { id: 'm0', agentId: 'claudia', authorName: 'Claudia', content: 'reply after the compaction', attachments: [], createdAt: '2026-12-16T17:31:24.796Z' },
+    ];
+    const blocks = buildPromptBlocks(agent, chat, members, newMessage, priorMessages);
+    assert.equal(blocks.length, 1, `expected just the new message, got: ${JSON.stringify(blocks)}`);
+    assert.equal(blocks[0].text, 'hello there');
+  });
+
   test('the new message is labelled with its author, so a user question and a relayed teammate reply read differently', () => {
     // Reported live: an agent whose previous turn was a relay from a
     // teammate got the user's next question just as unlabelled, took it as

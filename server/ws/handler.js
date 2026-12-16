@@ -5,7 +5,7 @@
 
 import { WebSocket, WebSocketServer } from 'ws';
 import { v4 as uuidv4 } from 'uuid';
-import { getChat, getAgent, getAgentChatId, getMessages, getLastAgentTurn, addMessage, grantAgentPath, grantAgentToolPattern, setAgentResumeIdIfUnset, recordContextClear, setAgentModel, setAgentSeenUntil, setAgentUsage, setAgentSessionLimitReset, getUserDisplayName, createScheduledMessage, getScheduledMessages } from '../store/db.js';
+import { getChat, getAgent, getAgentChatId, getMessages, getLastAgentTurn, addMessage, grantAgentPath, grantAgentToolPattern, setAgentResumeIdIfUnset, recordContextClear, recordContextCompaction, setAgentModel, setAgentSeenUntil, setAgentUsage, setAgentSessionLimitReset, getUserDisplayName, createScheduledMessage, getScheduledMessages } from '../store/db.js';
 import { parseResponders, extractMentionedAgents, parseSkillInvocation } from '../services/messageRouter.js';
 import { runAgentStream, dedupePermissionDenials, withGrantPreviews } from '../services/agentRunner.js';
 import { providerForAgent } from '../services/providers/index.js';
@@ -744,7 +744,17 @@ export function buildPromptBlocks(agent, chat, members, newMessage, priorMessage
   const clearedSinceLastTurn = Boolean(agent.contextResetAt && (!lastOwnMessage || agent.contextResetAt > lastOwnMessage.createdAt));
   const hasSpokenInChat = !clearedSinceLastTurn
     && priorMessages.some((m) => m.agentId === agent.id && !m.isLocalCommandOnly && !m.isSystemNote);
-  const systemPreamble = hasSpokenInChat ? '' : buildSystemPreamble(agent, chat, members);
+  // A compaction since that last turn (agent.compactedAt) kept the session
+  // but swapped its history for the CLI's own summary, which can leave the
+  // preamble's rules out. Reported live: right after an auto-compaction, an
+  // agent forgot its reply was its message to the chat, tried Claude Code's
+  // own SendMessage tool instead, and wrote its hand-off without an
+  // @mention, so nobody was triggered and the chat sat idle for hours. The
+  // preamble goes out again; catch-up is unaffected, since the summary
+  // still covers what the agent saw.
+  const compactedSinceLastTurn = Boolean(hasSpokenInChat && agent.compactedAt && (!lastOwnMessage || agent.compactedAt > lastOwnMessage.createdAt));
+  const introduce = !hasSpokenInChat || compactedSinceLastTurn;
+  const systemPreamble = introduce ? buildSystemPreamble(agent, chat, members) : '';
 
   const filteredPriorMessages = excludeMessageId
     ? priorMessages.filter((m) => m.id !== excludeMessageId)
@@ -773,7 +783,7 @@ export function buildPromptBlocks(agent, chat, members, newMessage, priorMessage
   // up-to-date roster) wasn't sent, AND (there's catch-up content to pair it
   // with, OR the roster itself moved since this agent's last turn) — see
   // this function's docs for why.
-  const rosterNote = hasSpokenInChat && (catchUp.length || rosterStaleSinceLastTurn)
+  const rosterNote = !introduce && (catchUp.length || rosterStaleSinceLastTurn)
     ? `[Current chat roster]\n${formatRoster(agent, members)}`
     : '';
 
@@ -1248,6 +1258,7 @@ function buildAutoContinueMessage(agent) {
  * @returns {Promise<void>}
  */
 async function postCompactionNotes(chat, agent, compactions, wss) {
+  if (compactions?.length) recordContextCompaction(agent.id);
   for (const { trigger, preTokens, postTokens } of compactions ?? []) {
     const tokenSummary = preTokens != null && postTokens != null
       ? `${preTokens.toLocaleString()} → ${postTokens.toLocaleString()} tokens`

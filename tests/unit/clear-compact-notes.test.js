@@ -81,5 +81,6 @@ describe('local commands leave a named system note, never a blank reply', () => 
     assert.equal(messages.length, 1, `expected just the compaction note, got: ${JSON.stringify(messages.map((m) => m.content))}`);
     assert.equal(messages[0].isSystemNote, true);
     assert.equal(messages[0].content, "🗜️ Ada's context was compacted (manual): 19,249 → 1,840 tokens");
+    assert.ok(db.getAgent(agent.id).compactedAt, 'the compaction must be recorded, so the next turn re-sends the preamble');
   });
 });
